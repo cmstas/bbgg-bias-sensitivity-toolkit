@@ -21,6 +21,9 @@ parser.add_argument('-o', '--outdir', default='./bias_plots', help='Output direc
 parser.add_argument('--r-min', type=float, default=None, help='rMin used in the fit, to drop toys pinned at the boundary')
 parser.add_argument('--r-max', type=float, default=None, help='rMax used in the fit, to drop toys pinned at the boundary')
 parser.add_argument('--boundary-eps', type=float, default=1e-3, help='How close to rMin/rMax counts as pinned-at-boundary')
+parser.add_argument('--plot-name', default=None,
+                    help='Output plot basename, without .png (default: '
+                         'pull_<cat>_truth_<truth>_fit_<fit>_r<r_truth>)')
 parser.add_argument('--fixed-pull', type=float, default=None, metavar='P',
                     help='Also compute a median pull in which bad toys are counted with a fixed pull instead of '
                          'dropped (same rules as submitBiasTests.py --failedFitR -P --keepEdgeFits P '
@@ -131,7 +134,11 @@ def fixed_pull_median(tree, rin, rmin, rmax, P):
         else:
             n["n_other_dropped"] += 1
     allp = np.array(good + fixed)
-    res = {"fixed_pull": P, "n_good_fixed": len(good), "n_in_median_fixed": int(len(allp)), **n}
+    res = {"fixed_pull": P, "n_good_fixed": len(good), "n_in_median_fixed": int(len(allp)),
+           # how many toys enter the median at exactly -P / +P: once n_fixed_neg
+           # is over half of n_in_median_fixed, the median IS -P
+           "n_fixed_neg": int(sum(1 for x in fixed if x < 0)),
+           "n_fixed_pos": int(sum(1 for x in fixed if x > 0)), **n}
     if len(allp):
         sd = np.std(good, ddof=1) if len(good) > 1 else np.nan
         res["median_pull_fixed"] = float(np.median(allp))
@@ -220,7 +227,10 @@ fg_full.SetLineWidth(2)
 fg_full.Draw("same")
 print(f"--> Core-fit range used: [{lo:.2f}, {hi:.2f}], chi2/ndf = {fg.GetChisquare():.1f}/{fg.GetNDF()}")
 
-outname = f"{args.outdir}/pull_{args.cat}_truth_{args.truth_func}_fit_{args.fit_func}_r{r_in:g}.png"
+if args.plot_name:
+    outname = f"{args.outdir}/{args.plot_name}.png"
+else:
+    outname = f"{args.outdir}/pull_{args.cat}_truth_{args.truth_func}_fit_{args.fit_func}_r{r_in:g}.png"
 canv.SaveAs(outname)
 print(f"--> Saved pull plot: {outname}")
 

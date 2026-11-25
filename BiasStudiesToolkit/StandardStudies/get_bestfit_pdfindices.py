@@ -18,6 +18,7 @@ Prints bash-sourceable BESTIDX_<pdfindexvar>='<pdfindexvar>=<idx>' lines
 ALL_BESTIDX_VARS listing every pdfindex variable found.
 """
 
+import re
 import sys
 
 import ROOT
@@ -25,6 +26,10 @@ import ROOT
 
 def tag_for(pdf_name):
     name = pdf_name.lower()
+    # [resonant HH] any family+order (bern1..N, exp1..N, pow1..N, lau1..N)
+    m = re.search(r"(?:^|_)(bern|exp|pow|lau)(\d+)(?:_|$)", name)
+    if m:
+        return m.group(1) + m.group(2)
     if "exp1" in name:
         return "exp1"
     if "bern1" in name or "flat0" in name:

@@ -16,6 +16,13 @@ lopsided / |pull|>=5 toys counted at -/+P (same rules as submitBiasTests.py).
 Every run must have been made with --fixed-pull; a record without
 median_pull_fixed is an error (the kept-toys-only median_pull is never used).
 
+When more than half of a cell's toys enter the median at exactly -P (failed
+fits, fits stuck at/near rMin, |pull| >= 5 below), the median is -P by
+construction, so that cell also shows the share, e.g. "(50.3% at -5)". The
+share comes from n_fixed_neg in pull_summary.json; for runs made before that
+field existed it is recomputed from the fitDiagnostics file next to the plot
+directory, and the recomputed median is checked against the stored one.
+
 Usage:
   make_median_tables.py --fullenv-dir M900_v4_fullenv --dropfunc-dir M900_v4_dropfunc \
       [-o median_tables.md] [--png-dir median_tables_png] [--threshold 0.2]
@@ -26,7 +33,7 @@ import json
 import os
 import re
 
-FUNC_ORDER = ["bern1", "bern2", "bern3", "exp1", "pow1", "lau1", "lau2"]
+FUNC_ORDER = ["bern1", "bern2", "bern3", "bern4", "exp1", "exp2", "exp3", "pow1", "pow2", "pow3", "lau1", "lau2", "lau3"]
 
 
 def cat_key(c):
@@ -49,6 +56,7 @@ def load(pattern, regex):
             continue
         with open(path) as fh:
             for rec in json.load(fh):
+                rec["_run_dir"] = os.path.dirname(os.path.dirname(os.path.abspath(path)))
                 out[(m.group(1), round(rec["r_truth"], 4), rec["truth_func"], rec["fit_func"])] = rec
     return out
 
@@ -66,6 +74,58 @@ def load_bestfit(path):
             if m:
                 best[m.group(1)] = m.group(2)
     return best
+
+
+def neg_share(rec):
+    """Fraction of the toys in median_pull_fixed that enter it at exactly -P."""
+    n = rec.get("n_in_median_fixed") or 0
+    if not n:
+        return 0.0
+    if "n_fixed_neg" in rec:
+        return rec["n_fixed_neg"] / n
+    return recount_neg(rec) / n
+
+
+def recount_neg(rec):
+    """n_fixed_neg for a record written before plot_bias_pull_FitDiagnostics.py
+    stored it: reclassify the toys of its fitDiagnostics file with the same
+    rules, and check that the median comes out as stored."""
+    import numpy as np
+    import ROOT
+    fn = os.path.join(rec["_run_dir"], f"fitDiagnostics.fit_{rec['category']}.root")
+    f = ROOT.TFile.Open(fn)
+    if not f or f.IsZombie() or not f.Get("tree_fit_sb"):
+        raise SystemExit(f"[ERROR] cannot recount -P toys: {fn} missing")
+    t = f.Get("tree_fit_sb")
+    rin, rmin, rmax, P = rec["r_truth"], rec["r_min"], rec["r_max"], rec["fixed_pull"]
+    tol = 1e-3 * (rmax - rmin)
+    good, fixed = [], []
+    for i in range(t.GetEntries()):
+        t.GetEntry(i)
+        r, lo, hi, sym = t.r, t.rLoErr, t.rHiErr, t.rErr
+        if t.fit_status < 0:
+            fixed.append(-P)
+            continue
+        at_min, at_max = r <= rmin + tol, r >= rmax - tol
+        lopsided = lo > 0 and hi > 0 and (lo / hi > 3.0 or hi / lo > 3.0)
+        err = sym if (lo <= 0 or hi <= 0 or lopsided) else (lo if r > rin else hi)
+        if err > 0:
+            pull = (r - rin) / err
+            if abs(pull) < 5:
+                good.append(pull)
+            else:
+                fixed.append(P if pull > 0 else -P)
+        elif at_min or at_max:
+            fixed.append(-P if at_min else P)
+        elif lopsided:
+            miss = "lo" if lo < hi else "hi"
+            if (r - lo <= rmin + tol) if miss == "lo" else (r + hi >= rmax - tol):
+                fixed.append(-P if miss == "lo" else P)
+    f.Close()
+    med = float(np.median(good + fixed))
+    if abs(med - rec["median_pull_fixed"]) > 1e-6:
+        raise SystemExit(f"[ERROR] recount of {fn} gives median {med:.4f}, stored {rec['median_pull_fixed']:.4f}")
+    return sum(1 for x in fixed if x < 0)
 
 
 def value(rec):
@@ -102,7 +162,7 @@ def build_tables(env, wrong, drop, thr):
                     else:
                         med, err, vk = value(rec)
                         # flag on the displayed (2-decimal) value, so equal-looking cells agree
-                        cells.append((med, err, vk, abs(round(med, 2)) >= thr))
+                        cells.append((med, err, vk, abs(round(med, 2)) >= thr, neg_share(rec)))
                 rows.append((t, cells))
             tables.append({"cat": cat, "r": r, "cols": [c[2] for c in cols], "rows": rows})
     return tables
@@ -113,9 +173,13 @@ def fmt(c, bold_md=False):
         return ""
     if isinstance(c, str):
         return c
-    med, err, _, flag = c
+    med, err, P, flag, share = c
     s = f"{med:+.2f} ± {err:.2f}"
-    return f"**{s}**" if (flag and bold_md) else s
+    if flag and bold_md:
+        s = f"**{s}**"
+    if share > 0.5:
+        s += (" " if bold_md else "\n") + f"({100 * share:.1f}% at −{P:g})"
+    return s
 
 
 def write_markdown(tables, path, src_full, src_drop, thr, pulls, best, extra=""):
@@ -130,7 +194,10 @@ def write_markdown(tables, path, src_full, src_drop, thr, pulls, best, extra="")
            "**fit k** = that category frozen to function k (`wrongfit` mode for k ≠ truth, `samefit` mode for "
            "the k = truth diagonal); **envelope − truth** = the truth "
            "removed from that category's envelope (dropfunc). Other categories are generated at their best fit "
-           f"on data and float in every fit. |median| ≥ {thr:g} in **bold**.", ""]
+           f"on data and float in every fit. |median| ≥ {thr:g} in **bold**. "
+           "\"(N% at −P)\": more than half of that cell's toys entered the median at exactly −P "
+           "(failed fits, fits stuck at or near rMin, pulls ≤ −5), so the median is −P by construction "
+           "and measures how many toys hit the floor, not the bias.", ""]
     cur = None
     for tb in tables:
         if tb["cat"] != cur:
@@ -157,7 +224,9 @@ def write_pngs(tables, outdir, thr, label, best, extra=""):
         cols = ["truth \\ fit"] + tb["cols"]
         text = [[t] + [fmt(c) for c in cells] for t, cells in tb["rows"]]
         widths = [1.1] + [1.9 if c.startswith("envelope") else 1.5 for c in tb["cols"]]
-        fig = plt.figure(figsize=(max(sum(widths), 7.0), 0.4 * (len(text) + 1) + 0.75), dpi=200)
+        two_line = any("\n" in x for row in text for x in row)
+        row_h = 0.62 if two_line else 0.4
+        fig = plt.figure(figsize=(max(sum(widths), 7.0), row_h * (len(text) + 1) + 0.75), dpi=200)
         ax = fig.add_axes([0.0, 0.12, 1.0, 0.68])
         ax.axis("off")
         table = ax.table(cellText=text, colLabels=cols, cellLoc="center", bbox=[0, 0, 1, 1],
@@ -188,7 +257,7 @@ def write_pngs(tables, outdir, thr, label, best, extra=""):
                  ha="center", va="center",
                  fontsize=11, weight="bold", color="#2b6cb0")
         fig.text(0.5, 0.04, f"median_pull_fixed ± error (bad toys at ∓fixed pull);  |median| ≥ {thr:g} highlighted;  "
-                            "blue border: fit = truth", ha="center",
+                            "blue border: fit = truth;  (N% at −P): over half the toys at −P", ha="center",
                  fontsize=8, color="#4a5568")
         fn = os.path.join(outdir, f"median_table_{tb['cat']}_r{tb['r']:g}.png")
         fig.savefig(fn, bbox_inches="tight")

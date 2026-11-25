@@ -20,6 +20,7 @@ pdfindex-like category in the whole workspace, so the caller can freeze every
 *other* category's discrete index (masked channels don't need it floating).
 """
 
+import re
 import sys
 
 import ROOT
@@ -50,21 +51,9 @@ def main():
         if obj.ClassName() == "RooMultiPdf":
             for i in range(obj.getNumPdfs()):
                 pdf_name = obj.getPdf(i).GetName().lower()
-                tag = "unknown"
-                if "exp1" in pdf_name:
-                    tag = "exp1"
-                elif "bern1" in pdf_name or "flat0" in pdf_name:
-                    tag = "bern1"
-                elif "bern2" in pdf_name:
-                    tag = "bern2"
-                elif "bern3" in pdf_name:
-                    tag = "bern3"
-                elif "pow1" in pdf_name:
-                    tag = "pow1"
-                elif "lau1" in pdf_name:
-                    tag = "lau1"
-                elif "lau2" in pdf_name:
-                    tag = "lau2"
+                # [resonant HH] any family+order (bern1..N, exp1..N, pow1..N, lau1..N); flat0 = bern1
+                m = re.search(r"(?:^|_)(bern|exp|pow|lau)(\d+)(?:_|$)", pdf_name)
+                tag = m.group(1) + m.group(2) if m else ("bern1" if "flat0" in pdf_name else "unknown")
                 pdf_map[(obj.GetName(), tag)] = i
         obj = it.Next()
 

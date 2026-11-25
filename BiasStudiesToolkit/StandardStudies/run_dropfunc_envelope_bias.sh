@@ -98,6 +98,10 @@ show_help() {
     echo "                         --rMin r_inj-X --rMax r_inj+X instead of the global --rmin/--rmax (which are then"
     echo "                         ignored). Also changes the default --r-values to 0,X. Typically X = the expected"
     echo "                         upper limit on r. The window is also passed to the plotting script's boundary cut."
+    echo "  --r-min-floor <auto|R> Never let rMin go below this r (rMin = max(rMin, floor), never above r_inj), like"
+    echo "                         submitBiasTests.py --rMinFloor. 'auto' = 0.9 x the least negative r at which some"
+    echo "                         category's s+b density reaches zero (zero_density_r.py). Outputs get a '_rMinPos'"
+    echo "                         ('_rMinFloor<R>') suffix."
     echo "  --fixed-pull <P>       Also report median_pull_fixed in pull_summary.json: bad toys counted at a fixed pull"
     echo "                         instead of dropped, like submitBiasTests.py --failedFitR -P --keepEdgeFits P"
     echo "                         --keepLopsidedFits P --clipOutlierPulls (failed = -P, at/near rMin = -P, at/near"
@@ -109,7 +113,7 @@ show_help() {
 WS=""; DATACARD=""; CAT=""; LEG="hgg"; DO_RUN=false; PARALLEL=false; PUBLISH=false
 NTOYS=1000; SEED=123456; RMIN=-5; RMAX=5; STABILITY=false
 BESTFIT_WS=""; BESTFIT_CACHE=""
-TRUTH_FUNCS_ARG=""; R_VALUES_ARG=""; R_EXPECTED=""; FIXED_PULL=""
+TRUTH_FUNCS_ARG=""; R_VALUES_ARG=""; R_EXPECTED=""; FIXED_PULL=""; R_MIN_FLOOR=""
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -131,6 +135,7 @@ while [[ $# -gt 0 ]]; do
         --truth-funcs) TRUTH_FUNCS_ARG="$2"; shift 2 ;;
         --r-values) R_VALUES_ARG="$2"; shift 2 ;;
         --r-expected) R_EXPECTED="$2"; shift 2 ;;
+        --r-min-floor) R_MIN_FLOOR="$2"; shift 2 ;;
         --fixed-pull) FIXED_PULL="$2"; shift 2 ;;
         *) echo "[ERROR] Unknown option: $1"; show_help ;;
     esac
@@ -147,7 +152,7 @@ CAT_NUM="${CAT#cat}"
 if [ -n "$TRUTH_FUNCS_ARG" ]; then
     IFS=',' read -r -a TRUTH_FUNCTIONS <<< "$TRUTH_FUNCS_ARG"
 else
-    TRUTH_FUNCTIONS=("exp1" "bern1" "bern2" "bern3" "pow1" "lau1" "lau2")
+    TRUTH_FUNCTIONS=("exp1" "exp2" "exp3" "bern1" "bern2" "bern3" "bern4" "pow1" "pow2" "pow3" "lau1" "lau2" "lau3")
 fi
 if [ -n "$FIXED_PULL" ]; then
     awk -v x="$FIXED_PULL" 'BEGIN{exit !(x+0 > 0)}' || { echo "[ERROR] --fixed-pull must be a positive number, got '$FIXED_PULL'"; exit 1; }
@@ -165,12 +170,20 @@ fi
 
 # POI window for one injected r: [r_inj - R_EXPECTED, r_inj + R_EXPECTED] when
 # --r-expected is given, else the global --rmin/--rmax. Prints "<rmin> <rmax>".
-r_window() {
+r_window_raw() {
     if [ -n "$R_EXPECTED" ]; then
         awk -v r="$1" -v x="$R_EXPECTED" 'BEGIN{printf "%g %g\n", r - x, r + x}'
     else
         echo "$RMIN $RMAX"
     fi
+}
+# Same window with the --r-min-floor applied.
+r_window() {
+    local lo hi; read -r lo hi <<< "$(r_window_raw "$1")"
+    if [ -n "$FLOOR_VAL" ]; then
+        lo=$(awk -v lo="$lo" -v f="$FLOOR_VAL" -v r="$1" 'BEGIN{ if (lo < f) lo = (f < r ? f : r); printf "%g", lo }')
+    fi
+    echo "$lo $hi"
 }
 # With --r-expected the window is also passed to the plotting script's
 # boundary-pinned-toy cut (a narrower window makes pinned toys more common).
@@ -189,6 +202,23 @@ else
     RANGE_TAG="rMin${RMIN}rMax${RMAX}"
     NAME_TAG=""
 fi
+
+# --r-min-floor (as submitBiasTests.py --rMinFloor): rMin = max(rMin, floor),
+# never above r_inj. 'auto' = 0.9 x the least negative r at which some
+# category's s+b density reaches zero (zero_density_r.py on --ws).
+FLOOR_VAL=""; FLOOR_TAG=""
+if [ -n "$R_MIN_FLOOR" ]; then
+    if [ "$R_MIN_FLOOR" = "auto" ]; then
+        FLOOR_VAL=$(python3 "$SCRIPT_DIR/zero_density_r.py" "$WS") || { echo "[ERROR] zero_density_r.py failed on $WS"; exit 1; }
+        FLOOR_TAG="_rMinPos"
+    else
+        awk -v x="$R_MIN_FLOOR" 'BEGIN{exit !(x == x+0)}' || { echo "[ERROR] --r-min-floor must be 'auto' or a number, got '$R_MIN_FLOOR'"; exit 1; }
+        FLOOR_VAL="$R_MIN_FLOOR"
+        FLOOR_TAG="_rMinFloor$(echo "$R_MIN_FLOOR" | sed 's/\./p/; s/-/m/')"
+    fi
+    echo "=== rMin floor: $FLOOR_VAL ==="
+fi
+NAME_TAG="${NAME_TAG}${FLOOR_TAG}"; RANGE_TAG="${RANGE_TAG}${FLOOR_TAG}"
 
 DATACARD_DIR="$(cd "$(dirname "$DATACARD")" && pwd)"
 DATACARD_BASE="$(basename "$DATACARD" .txt)"
@@ -335,7 +365,9 @@ run_one() {
     local rmin rmax; read -r rmin rmax <<< "$(r_window "$r_truth")"
     local cmd_gen="combine $WS -M GenerateOnly -m 125 -t $NTOYS -s $SEED -n .gen_${name} --expectSignal ${r_truth} --setParameters ${set_gen} --freezeParameters ${FREEZE_GEN} --cminDefaultMinimizerStrategy 0 --rMin $rmin --rMax $rmax --saveToys"
     local cmd_fit="combine -M FitDiagnostics $drop_ws -m 125 -t $NTOYS -s $SEED -n .fit_${name} --expectSignal ${r_truth} --toysFile higgsCombine.gen_${name}.GenerateOnly.mH125.${SEED}.root --freezeParameters ${FREEZE_FIT} --cminDefaultMinimizerStrategy 0 --robustFit 1 --rMin $rmin --rMax $rmax $STABILITY_FLAGS"
-    local cmd_plot="python3 $SCRIPT_DIR/plot_bias_pull_FitDiagnostics.py -i fitDiagnostics.fit_${name}.root --r-truth ${r_truth} --truth-func ${t_func} --fit-func envelope_minus_${t_func} --cat ${name} -o $OUTDIR$(plot_range_args "$r_truth")"
+    # Short plot name: the window/floor tags are already in the plot folder name
+    local plot_name="pull_${CAT}_dropfunc${LEG_TAG}_truth_${t_func}_r${r_truth}"
+    local cmd_plot="python3 $SCRIPT_DIR/plot_bias_pull_FitDiagnostics.py -i fitDiagnostics.fit_${name}.root --r-truth ${r_truth} --truth-func ${t_func} --fit-func envelope_minus_${t_func} --cat ${name} --plot-name ${plot_name} -o $OUTDIR$(plot_range_args "$r_truth")"
 
     echo "-------------------------------------------------------------------------"
     echo "   [dropfunc] $CAT ($LEG leg) | Truth [${t_func^^}] absent from fit envelope | r=${r_truth} | r range [${rmin}, ${rmax}]"
@@ -357,7 +389,7 @@ run_one() {
         # running pull_summary.json to public_html right away, instead of
         # waiting for every combination in the category to finish.
         if [ "$PUBLISH" = true ]; then
-            cp "$OUTDIR"/*"${name}"*.png "$PUB_DIR/StandardStudies_dropfunc/" 2>/dev/null
+            cp "$OUTDIR/${plot_name}.png" "$PUB_DIR/StandardStudies_dropfunc/" 2>/dev/null
             cp "$OUTDIR"/pull_summary.json "$PUB_DIR/StandardStudies_dropfunc/" 2>/dev/null
         fi
     fi
@@ -391,7 +423,7 @@ else
             for r_truth in "${R_TRUTH_VALUES[@]}"; do
                 name="${CAT}_dropfunc${LEG_TAG}_truth_${t_func}_r${r_truth}${NAME_TAG}"
                 if [ -f "fitDiagnostics.fit_${name}.root" ]; then
-                    python3 "$SCRIPT_DIR/plot_bias_pull_FitDiagnostics.py" -i "fitDiagnostics.fit_${name}.root" --r-truth "${r_truth}" --truth-func "${t_func}" --fit-func "envelope_minus_${t_func}" --cat "${name}" -o "$OUTDIR" $(plot_range_args "$r_truth")
+                    python3 "$SCRIPT_DIR/plot_bias_pull_FitDiagnostics.py" -i "fitDiagnostics.fit_${name}.root" --r-truth "${r_truth}" --truth-func "${t_func}" --fit-func "envelope_minus_${t_func}" --cat "${name}" --plot-name "pull_${CAT}_dropfunc${LEG_TAG}_truth_${t_func}_r${r_truth}" -o "$OUTDIR" $(plot_range_args "$r_truth")
                 else
                     echo "[SKIP] ${name}: no fitDiagnostics output (see combine_fit_${name}.log)"
                 fi

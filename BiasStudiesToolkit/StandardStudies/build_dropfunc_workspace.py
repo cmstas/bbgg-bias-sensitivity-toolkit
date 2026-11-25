@@ -47,6 +47,7 @@ Usage:
                  (i.e. a 2D category) -- picks which leg's envelope to modify
 """
 import argparse
+import re
 import sys
 
 import ROOT
@@ -63,7 +64,11 @@ TAG_MATCHERS = [
 
 
 def tag_of(pdf_name):
+    # [resonant HH] any family+order (bern1..N, exp1..N, pow1..N, lau1..N); flat0 = bern1
     name = pdf_name.lower()
+    m = re.search(r"(?:^|_)(bern|exp|pow|lau)(\d+)(?:_|$)", name)
+    if m:
+        return m.group(1) + m.group(2)
     for tag, match in TAG_MATCHERS:
         if match(name):
             return tag

@@ -60,18 +60,25 @@
 # Usage:
 #   ./run_full_envelope_bias.sh --ws Datacard_xxx.root --cat cat2 --fit-mode envelope [--run] [--only-hgg]
 #   ./run_full_envelope_bias.sh --ws Datacard_xxx.root --cat cat2 --fit-mode wrongfit [--run] [--only-hgg]
+#   ./run_full_envelope_bias.sh --ws Datacard_xxx.root --cat cat2 --fit-mode samefit [--run] [--only-hgg]
+#
+# --fit-mode samefit is the diagonal that wrongfit skips: cat J's pdfindex
+# frozen to the TRUTH function (k == i), envelope floating elsewhere. Same
+# generation (and seed) as the other modes, so the same toys.
 #
 # Without --run, only prints the combine commands (dry-run).
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 show_help() {
-    echo "Usage: $0 --ws <workspace.root> --cat <catN> [--fit-mode envelope|wrongfit] [--run] [--only-hgg] [--ntoys N] [--seed S] [--rmin X] [--rmax Y] [--stability-flags]"
+    echo "Usage: $0 --ws <workspace.root> --cat <catN> [--fit-mode envelope|wrongfit|samefit] [--run] [--only-hgg] [--ntoys N] [--seed S] [--rmin X] [--rmax Y] [--stability-flags]"
     echo ""
     echo "  --ws <file>       Combined workspace (plain text2workspace.py output, no --channel-masks needed) (required)"
     echo "  --cat <catN>      Category J whose truth function is perturbed, e.g. cat2 (required)"
     echo "  --fit-mode        'envelope' (default): fit with the full envelope floating everywhere."
     echo "                    'wrongfit': freeze ONLY cat J's pdfindex to a function != truth, envelope floats everywhere else."
+    echo "                    'samefit':  freeze ONLY cat J's pdfindex to the truth function itself (the diagonal"
+    echo "                                wrongfit skips), envelope floats everywhere else."
     echo "  --run             Actually execute combine; otherwise dry-run (prints commands only)"
     echo "  --parallel        Run every (truth x fit x r) combination's GEN+FIT as a background job instead of one at"
     echo "                    a time; plotting runs afterward, sequentially (all plots append to one pull_summary.json)"
@@ -93,6 +100,10 @@ show_help() {
     echo "                         --rMin r_inj-X --rMax r_inj+X instead of --rmin/--rmax (which are then ignored)."
     echo "                         Default --r-values become 0,X. Typically X = the expected upper limit on r."
     echo "                         Outputs get an _rInjPm<X> suffix."
+    echo "  --r-min-floor <auto|R> Never let rMin go below this r (rMin = max(rMin, floor), never above r_inj), like"
+    echo "                         submitBiasTests.py --rMinFloor. 'auto' = 0.9 x the least negative r at which some"
+    echo "                         category's s+b density reaches zero (zero_density_r.py). Outputs get a '_rMinPos'"
+    echo "                         ('_rMinFloor<R>') suffix."
     echo "  --fixed-pull <P>       Also report median_pull_fixed in pull_summary.json: bad toys counted at a fixed pull"
     echo "                         instead of dropped, like submitBiasTests.py --failedFitR -P --keepEdgeFits P"
     echo "                         --keepLopsidedFits P --clipOutlierPulls (failed = -P, at/near rMin = -P, at/near"
@@ -105,7 +116,7 @@ WS=""; CAT=""; FIT_MODE="envelope"; DO_RUN=false; ONLY_HGG=false; PARALLEL=false
 PAR_NAMES=(); PAR_PLOTS=()
 NTOYS=1000; SEED=123456; RMIN=-5; RMAX=5; STABILITY=false
 BESTFIT_WS=""; BESTFIT_CACHE=""
-R_VALUES_ARG=""; R_EXPECTED=""; FIXED_PULL=""
+R_VALUES_ARG=""; R_EXPECTED=""; FIXED_PULL=""; R_MIN_FLOOR=""
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -126,6 +137,7 @@ while [[ $# -gt 0 ]]; do
         --bestfit-cache) BESTFIT_CACHE="$2"; shift 2 ;;
         --r-values) R_VALUES_ARG="$2"; shift 2 ;;
         --r-expected) R_EXPECTED="$2"; shift 2 ;;
+        --r-min-floor) R_MIN_FLOOR="$2"; shift 2 ;;
         --fixed-pull) FIXED_PULL="$2"; shift 2 ;;
         *) echo "[ERROR] Unknown option: $1"; show_help ;;
     esac
@@ -134,13 +146,13 @@ done
 [ -z "$WS" ] && { echo "[ERROR] --ws <workspace.root> is required"; exit 1; }
 [ -z "$CAT" ] && { echo "[ERROR] --cat <catN> is required"; exit 1; }
 [ ! -f "$WS" ] && { echo "[ERROR] Workspace $WS not found. Build it first with:"; echo "  text2workspace.py <datacard>.txt -m 125 -o $WS"; exit 1; }
-if [ "$FIT_MODE" != "wrongfit" ] && [ "$FIT_MODE" != "envelope" ]; then
-    echo "[ERROR] --fit-mode must be 'envelope' or 'wrongfit'"; exit 1
+if [ "$FIT_MODE" != "wrongfit" ] && [ "$FIT_MODE" != "envelope" ] && [ "$FIT_MODE" != "samefit" ]; then
+    echo "[ERROR] --fit-mode must be 'envelope', 'wrongfit' or 'samefit'"; exit 1
 fi
 
 CAT_NUM="${CAT#cat}"
-TRUTH_FUNCTIONS=("exp1" "bern1" "bern2" "bern3" "pow1" "lau1" "lau2")
-FIT_FUNCTIONS=("exp1" "bern1" "bern2" "bern3" "pow1" "lau1" "lau2")
+TRUTH_FUNCTIONS=("exp1" "exp2" "exp3" "bern1" "bern2" "bern3" "bern4" "pow1" "pow2" "pow3" "lau1" "lau2" "lau3")
+FIT_FUNCTIONS=("exp1" "exp2" "exp3" "bern1" "bern2" "bern3" "bern4" "pow1" "pow2" "pow3" "lau1" "lau2" "lau3")
 [[ "$MAX_JOBS" =~ ^[0-9]+$ ]] || { echo "[ERROR] --max-jobs must be a non-negative integer, got '$MAX_JOBS'"; exit 1; }
 for _opt in R_EXPECTED FIXED_PULL; do
     if [ -n "${!_opt}" ]; then
@@ -157,12 +169,20 @@ fi
 
 # POI window for one injected r: [r_inj - R_EXPECTED, r_inj + R_EXPECTED] with
 # --r-expected, else the global --rmin/--rmax. Prints "<rmin> <rmax>".
-r_window() {
+r_window_raw() {
     if [ -n "$R_EXPECTED" ]; then
         awk -v r="$1" -v x="$R_EXPECTED" 'BEGIN{printf "%g %g\n", r - x, r + x}'
     else
         echo "$RMIN $RMAX"
     fi
+}
+# Same window with the --r-min-floor applied.
+r_window() {
+    local lo hi; read -r lo hi <<< "$(r_window_raw "$1")"
+    if [ -n "$FLOOR_VAL" ]; then
+        lo=$(awk -v lo="$lo" -v f="$FLOOR_VAL" -v r="$1" 'BEGIN{ if (lo < f) lo = (f < r ? f : r); printf "%g", lo }')
+    fi
+    echo "$lo $hi"
 }
 # Extra plotting args: the fit window (boundary cut + fixed-pull edge
 # classification) and --fixed-pull. Nothing without either option, so the
@@ -173,6 +193,23 @@ plot_range_args() {
     echo " --r-min $lo --r-max $hi${FIXED_PULL:+ --fixed-pull $FIXED_PULL}"
 }
 NAME_TAG="${R_EXPECTED:+_rInjPm${R_EXPECTED}}"
+
+# --r-min-floor (as submitBiasTests.py --rMinFloor): rMin = max(rMin, floor),
+# never above r_inj. 'auto' = 0.9 x the least negative r at which some
+# category's s+b density reaches zero (zero_density_r.py on --ws).
+FLOOR_VAL=""; FLOOR_TAG=""
+if [ -n "$R_MIN_FLOOR" ]; then
+    if [ "$R_MIN_FLOOR" = "auto" ]; then
+        FLOOR_VAL=$(python3 "$SCRIPT_DIR/zero_density_r.py" "$WS") || { echo "[ERROR] zero_density_r.py failed on $WS"; exit 1; }
+        FLOOR_TAG="_rMinPos"
+    else
+        awk -v x="$R_MIN_FLOOR" 'BEGIN{exit !(x == x+0)}' || { echo "[ERROR] --r-min-floor must be 'auto' or a number, got '$R_MIN_FLOOR'"; exit 1; }
+        FLOOR_VAL="$R_MIN_FLOOR"
+        FLOOR_TAG="_rMinFloor$(echo "$R_MIN_FLOOR" | sed 's/\./p/; s/-/m/')"
+    fi
+    echo "=== rMin floor: $FLOOR_VAL ==="
+fi
+NAME_TAG="${NAME_TAG}${FLOOR_TAG}"
 
 echo "=== Resolving pdfindex legs and function map for $CAT (mode: $FIT_MODE) ==="
 eval "$(python3 "$SCRIPT_DIR/resolve_pdfindex_legs.py" "$WS" "$CAT_NUM")"
@@ -234,7 +271,9 @@ FREEZE_GEN="MH${TARGET_LIST_CSV:+,$TARGET_LIST_CSV}${OTHER_FREEZE:+,$OTHER_FREEZ
 # --- Fit: 'envelope' floats every category's pdfindex, including J.
 #     'wrongfit' freezes ONLY J's pdfindex (to a function != truth); every
 #     other category's pdfindex is left floating in both modes. ---
-if [ "$FIT_MODE" == "wrongfit" ]; then
+FROZEN_FIT=false
+[ "$FIT_MODE" == "wrongfit" ] || [ "$FIT_MODE" == "samefit" ] && FROZEN_FIT=true
+if [ "$FROZEN_FIT" = true ]; then
     FREEZE_FIT="MH${TARGET_LIST_CSV:+,$TARGET_LIST_CSV}"
 else
     FREEZE_FIT="MH"
@@ -257,6 +296,7 @@ for t_func in "${TRUTH_FUNCTIONS[@]}"; do
         FIT_LOOP=("envelope")
     else
         FIT_LOOP=("${FIT_FUNCTIONS[@]}")
+        [ "$FIT_MODE" == "samefit" ] && FIT_LOOP=("$t_func")
     fi
 
     for f_func in "${FIT_LOOP[@]}"; do
@@ -270,7 +310,7 @@ for t_func in "${TRUTH_FUNCTIONS[@]}"; do
                 idx_gen="IDX_${HGG_VAR}_${t_func}"
                 [ -z "${!idx_gen}" ] && SKIP=true
                 SET_GEN="${!idx_gen}"
-                if [ "$FIT_MODE" == "wrongfit" ]; then
+                if [ "$FROZEN_FIT" = true ]; then
                     idx_fit="IDX_${HGG_VAR}_${f_func}"
                     [ -z "${!idx_fit}" ] && SKIP=true
                     SET_FIT="${!idx_fit}"
@@ -280,7 +320,7 @@ for t_func in "${TRUTH_FUNCTIONS[@]}"; do
                 idx_gen_b="IDX_${HBB_VAR}_${t_func}"
                 [ -z "${!idx_gen_b}" ] && SKIP=true
                 SET_GEN="${SET_GEN:+$SET_GEN,}${!idx_gen_b}"
-                if [ "$FIT_MODE" == "wrongfit" ]; then
+                if [ "$FROZEN_FIT" = true ]; then
                     idx_fit_b="IDX_${HBB_VAR}_${f_func}"
                     [ -z "${!idx_fit_b}" ] && SKIP=true
                     SET_FIT="${SET_FIT:+$SET_FIT,}${!idx_fit_b}"
@@ -298,7 +338,7 @@ for t_func in "${TRUTH_FUNCTIONS[@]}"; do
 
             CMD_GEN="combine $WS -M GenerateOnly -m 125 -t $NTOYS -s $SEED -n .gen_${NAME} --expectSignal ${r_truth} --setParameters ${SET_GEN} --freezeParameters ${FREEZE_GEN} --cminDefaultMinimizerStrategy 0 --rMin $R_LO --rMax $R_HI --saveToys"
             CMD_FIT="combine -M FitDiagnostics $WS -m 125 -t $NTOYS -s $SEED -n .fit_${NAME} --expectSignal ${r_truth} --toysFile higgsCombine.gen_${NAME}.GenerateOnly.mH125.${SEED}.root ${SET_FIT:+--setParameters ${SET_FIT}} --freezeParameters ${FREEZE_FIT} --cminDefaultMinimizerStrategy 0 --robustFit 1 --rMin $R_LO --rMax $R_HI $STABILITY_FLAGS"
-            CMD_PLOT="python3 $SCRIPT_DIR/plot_bias_pull_FitDiagnostics.py -i fitDiagnostics.fit_${NAME}.root --r-truth ${r_truth} --truth-func ${t_func} --fit-func ${f_func} --cat ${NAME} -o $OUTDIR$(plot_range_args "$r_truth")"
+            CMD_PLOT="python3 $SCRIPT_DIR/plot_bias_pull_FitDiagnostics.py -i fitDiagnostics.fit_${NAME}.root --r-truth ${r_truth} --truth-func ${t_func} --fit-func ${f_func} --cat ${NAME} --plot-name pull_${CAT}_${FIT_MODE}_truth_${t_func}_fit_${f_func}_r${r_truth} -o $OUTDIR$(plot_range_args "$r_truth")"
 
             echo "  [GEN]  $CMD_GEN"
             echo "  [FIT]  $CMD_FIT"
