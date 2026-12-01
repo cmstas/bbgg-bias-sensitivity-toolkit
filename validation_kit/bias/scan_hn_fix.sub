@@ -1,0 +1,18 @@
+universe                = vanilla
+executable              = $ENV(VK_KIT)/bias/scan_job_fix.sh
+arguments               = hn $(R) $(J) $(SEED)
+output                  = logs/hn_$(R)_$(J).out
+error                   = logs/hn_$(R)_$(J).err
+log                     = logs/condor.log
+request_cpus            = 1
+request_memory          = 3000MB
+requirements            = (HAS_SINGULARITY =?= True)
++SingularityImage       = "/cvmfs/unpacked.cern.ch/registry.hub.docker.com/cmssw/el9:x86_64"
++DESIRED_Sites          = "T2_US_UCSD"
+should_transfer_files   = YES
+when_to_transfer_output = ON_EXIT
+transfer_input_files    = ws.root, setp.txt, rmax.txt
+transfer_output_files   = out_hn_$(R)_$(J).root
+x509userproxy           = $ENV(X509_USER_PROXY)
+environment             = "VK_TARBALL=$ENV(VK_TARBALL) VK_TARBALL_XRD=$ENV(VK_TARBALL_XRD)"
+queue R, J, SEED from hn_list.txt

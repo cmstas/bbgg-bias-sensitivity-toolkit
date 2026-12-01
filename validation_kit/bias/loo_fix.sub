@@ -1,0 +1,18 @@
+universe                = vanilla
+executable              = $ENV(VK_KIT)/bias/loo_job_fix.sh
+arguments               = $(ID) $(J) $(SEED) $(NT) $(TAG)
+output                  = logs/$(TAG)_$(ID)_$(J).out
+error                   = logs/$(TAG)_$(ID)_$(J).err
+log                     = logs/condor.log
+request_cpus            = 1
+request_memory          = 3000MB
+requirements            = (HAS_SINGULARITY =?= True)
++SingularityImage       = "/cvmfs/unpacked.cern.ch/registry.hub.docker.com/cmssw/el9:x86_64"
++DESIRED_Sites          = "T2_US_UCSD"
+should_transfer_files   = YES
+when_to_transfer_output = ON_EXIT
+transfer_input_files    = ../gen_comb.root, fit_$(TAG).root, ../configs.txt
+transfer_output_files   = res_$(TAG)_$(ID)_$(J)_loo.root
+x509userproxy           = $ENV(X509_USER_PROXY)
+environment             = "VK_TARBALL=$ENV(VK_TARBALL) VK_TARBALL_XRD=$ENV(VK_TARBALL_XRD)"
+queue ID, J, SEED, TAG from $(LIST)
