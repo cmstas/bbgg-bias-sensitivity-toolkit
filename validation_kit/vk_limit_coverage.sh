@@ -7,6 +7,7 @@
 # category's sideband normalisation) to generate from another envelope member; the fit is unchanged.
 D=$1; R=$2; TAG=$3; J=$4; NT=${5:-25}
 cd $D; mkdir -p limcov/$TAG; cd limcov/$TAG
+echo "$R $NT ${VK_TRUTH:-default}" > meta_$J.txt   # read by vk_limit_coverage_collect.py
 S=$((700000 + $(echo -n "$TAG" | cksum | cut -d" " -f1) % 200000 + J * 101))
 IDX=$(python3 -c "
 import ROOT; ROOT.gErrorIgnoreLevel=ROOT.kFatal; ROOT.gSystem.Load('libHiggsAnalysisCombinedLimit')

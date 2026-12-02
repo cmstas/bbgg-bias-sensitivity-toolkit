@@ -12,10 +12,10 @@ d = {}
 for f in (sorted(glob.glob(f"{src}/*.json")) if os.path.isdir(src) else [src]): d.update(json.load(open(f)))
 def gauss_p(toys, obs):
     lo, hi = min(toys + [obs]), max(toys + [obs]); w = hi - lo
-    h = ROOT.TH1F("h", "", 40, lo - 0.05 * w, hi + 0.05 * w)
+    h = ROOT.TH1F("h", "", 40, lo - 0.05 * w, hi + 0.05 * w); h.SetDirectory(ROOT.nullptr)   # owned by Python only (deleting it by hand double-frees under ROOT 6.36)
     for v in toys: h.Fill(v)
     f = ROOT.TF1("g", "gaus", lo - 0.05 * w, hi + 0.05 * w); h.Fit(f, "QN0L")
-    m, s = f.GetParameter(1), abs(f.GetParameter(2)); h.Delete()
+    m, s = f.GetParameter(1), abs(f.GetParameter(2))
     return m, s, 0.5 * math.erfc((obs - m) / (s * math.sqrt(2))) if s > 0 else None
 js, gaus = {"125.0": {}}, {}
 random.seed(11); sums_t, sum_o = [], 0.0; toys_all = []

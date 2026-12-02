@@ -14,7 +14,7 @@ if len(sys.argv) > 2:
 r = w.var("r"); m = w.var("CMS_hgg_mass") or w.var("mass")
 res = {}
 chans = [c.first for c in w.cat("CMS_channel")] if w.cat("CMS_channel") else sorted({p_.GetName()[len("pdf_bin"):].replace("_nuis", "").replace("_bonly", "") for p_ in w.allPdfs() if p_.GetName().startswith("pdf_bin")})
-for ch in chans:
+for ch in map(str, chans):
     pdf = w.pdf(f"pdf_bin{ch}")
     if not pdf: continue
     if pdf.InheritsFrom("RooProdPdf"):
@@ -37,5 +37,5 @@ for ch in chans:
             q = -b / s
             if worst is None or q > worst[0]: worst = (q, m.getVal())
     res[ch] = worst
-    print(f"{ch:40s} r_phys {worst[0]:+.4g} (at m = {worst[1]:.2f} GeV)  signal procs {len(sig)}, other {len(bkg)}")
+    print(f"{str(ch):40s} r_phys {worst[0]:+.4g} (at m = {worst[1]:.2f} GeV)  signal procs {len(sig)}, other {len(bkg)}")
 if res: print(f"combined fit: r_phys = {max(v[0] for v in res.values()):+.4g}")

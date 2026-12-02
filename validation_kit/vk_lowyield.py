@@ -7,10 +7,10 @@ import ROOT, glob, json, math, sys
 import numpy as np
 ROOT.gROOT.SetBatch(True); ROOT.gErrorIgnoreLevel = ROOT.kFatal
 def gfit(v):
-    h = ROOT.TH1F("h", "", 40, -4, 4)
+    h = ROOT.TH1F("h", "", 40, -4, 4); h.SetDirectory(ROOT.nullptr)   # owned by Python only (deleting it by hand double-frees under ROOT 6.36)
     for x in v: h.Fill(x)
     f = ROOT.TF1("f", "gaus", -4, 4); h.Fit(f, "QN0L")
-    out = (f.GetParameter(1), abs(f.GetParameter(2))); h.Delete(); return out
+    out = (f.GetParameter(1), abs(f.GetParameter(2))); return out
 out = {}
 print(f"{'mass':5s} {'category':12s} {'bkg':3s} {'r_inj':>6s} {'toys':>5s} {'failed':>7s} {'status!=0':>9s} | {'median pull':>11s} {'Gauss mean':>10s} {'width':>6s} | {'bias(spread)':>12s}")
 for d in sys.argv[1:]:

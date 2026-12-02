@@ -15,6 +15,9 @@
 #   collect1   collect bias1 (needs the condor jobs finished)
 #   bias2      submit: combined-card bias test + leave-one-out (needs collect1 for the coherent configurations)
 #   collect2   collect bias2 + bias of the statistical method itself
+#   limcov     coverage of the 95% CL asymptotic limit at r_exp and 2 r_exp (local jobs; VK_LIMCOV_JOBS x VK_LIMCOV_TOYS toys)
+#   lowyield   submit: low-yield categories with the background x10 (B2G low-yield check; needs the bias1 x1 jobs)
+#   collect_lowyield  collect lowyield and the x1 low-yield jobs of bias1
 #   report     print every summary
 #   unblind    ONLY with VK_UNBLIND=yes and the analysis' approval: observed GoF, pulls and impacts on data
 set -e
@@ -27,7 +30,7 @@ if [ -n "$VK_CH" ]; then export PYTHONPATH=$VK_CH/python:$PYTHONPATH
 mkdir -p $VK_WORK/{full,multimass,combmu,results,logs}; cd $VK_WORK
 echo "[vk] cards from $VK_FF" >&2
 masses(){ for e in "${MASSES[@]}"; do IFS='|' read -r N FT TT <<< "$e"; [ -n "$ONLY" ] && [ "$ONLY" != "$N" ] && continue; echo "$N $FT $TT"; done; }
-sub(){ L=$1; shift; out=$(condor_submit -append "max_materialize = ${VK_MAXJOBS:-300}" "$@" | tail -1); echo "$L $out"; c=$(echo "$out" | grep -o "cluster [0-9]*" | awk '{print $2}'); [ -n "$c" ] && echo "$c $L" >> $VK_WORK/clusters.txt; }
+sub(){ L=$1; shift; if [ -n "$VK_DRYRUN" ]; then echo "[dry run] $L: condor_submit $* in $PWD ($( [ -f ids.txt ] && wc -l < ids.txt || echo "queue from the submit file") jobs)"; return 0; fi; out=$(condor_submit -append "max_materialize = ${VK_MAXJOBS:-300}" "$@" | tail -1); echo "$L $out"; c=$(echo "$out" | grep -o "cluster [0-9]*" | awk '{print $2}'); [ -n "$c" ] && echo "$c $L" >> $VK_WORK/clusters.txt; }
 XR="--cminDefaultMinimizerStrategy 0 --X-rtd MINIMIZER_freezeDisassociatedParams --X-rtd MINIMIZER_multiMin_hideConstants --X-rtd MINIMIZER_multiMin_maskConstraints"
 case $STAGE in
 check)
@@ -109,6 +112,32 @@ collect2)
   export VK_COMB_SUFFIX=""
   export VK_MB_DIRS=$(for e in "${MASSES[@]}"; do IFS='|' read -r N FT TT <<< "$e"; echo -n "$N:${N}_p,${N}_lsmu;"; done | sed 's/;$//')
   python3 $VK_KIT/bias/method_bias.py results/method_bias.json ;;
+limcov)
+  masses | while read N FT TT; do
+    R1=$(grep -o "Expected 50.0%: r < [0-9.eE+-]*" full/$N/asym.txt | awk '{print $NF}'); [ -n "$R1" ] || { echo "$N: no r_exp in full/$N/asym.txt (run setup)"; continue; }
+    for X in 1 2; do R=$(python3 -c "print($X * $R1)"); TAG=${N}_r${X}x${VK_LIMCOV_TAG:+_$VK_LIMCOV_TAG}
+      echo "[vk] $N: limit coverage at R = $R ($TAG), ${VK_LIMCOV_JOBS:-20} x ${VK_LIMCOV_TOYS:-25} toys"
+      seq 0 $((${VK_LIMCOV_JOBS:-20} - 1)) | xargs -P $VK_PARALLEL -I{} nice -n 19 bash $VK_KIT/vk_limit_coverage.sh $VK_WORK/full/$N $R $TAG {} ${VK_LIMCOV_TOYS:-25} > logs/limcov_$TAG.log 2>&1 || echo "[vk] some coverage jobs failed (logs/limcov_$TAG.log); the collector counts them"
+    done
+    python3 $VK_KIT/vk_limit_coverage_collect.py full/$N --json results/limit_coverage_$N.json | tee results/limit_coverage_$N.txt
+  done ;;
+lowyield)
+  [ -r "$VK_TARBALL" ] || [ -n "$VK_DRYRUN" ] || { echo "VK_TARBALL not found: $VK_TARBALL (run ./vk_run.sh tarball, or set it)"; exit 1; }
+  masses | while read N FT TT; do
+    P=$VK_WORK/multimass/$N; O=multimass/${N}_lsmu_x10
+    VK_BKGSCALE=10 python3 $VK_KIT/bias/lsmu_setup.py $N || continue
+    [ -s $O/pcjobs.txt ] || { echo "$N: no low-yield categories"; continue; }
+    (cd $P && tar czf $VK_WORK/$O/ws.tgz ws/gen_cat*.root ws/cat*.root)
+    (cd $O && sub "lsmu10_$N" PREFIX=$P $VK_KIT/bias/pc_fix.sub)
+  done ;;
+collect_lowyield)
+  masses | while read N FT TT; do
+    O=multimass/${N}_lsmu_x10; [ -d $O ] || continue
+    for t in $O/out_*.tgz; do [ -f $t ] && tar xzf $t -C $O --strip-components=1 2>/dev/null; done
+    if [ -d multimass/${N}_lsmu ] && [ ! -e multimass/${N}_lsmu/mu_x10 ]; then ln -s ../${N}_lsmu_x10/mu_x10 multimass/${N}_lsmu/mu_x10; fi
+  done
+  L=$(masses | while read N FT TT; do if [ -f multimass/${N}_lsmu/info.json ]; then echo $VK_WORK/multimass/${N}_lsmu; fi; done)
+  if [ -n "$L" ]; then (cd results && python3 $VK_KIT/vk_lowyield.py $L | tee lowyield.txt); else echo "no low-yield outputs (run bias1, collect1, lowyield first)"; fi ;;
 report)
   for f in results/*.txt; do echo "=== $f"; cat $f; done ;;
 unblind)
@@ -119,5 +148,5 @@ unblind)
     combine -M FitDiagnostics -d ws.root -m 125 --setParameters MH=125 --freezeParameters MH $XR --robustFit 1 -n _data > fitdiag_data.log 2>&1
     python3 $CMSSW_BASE/src/HiggsAnalysis/CombinedLimit/test/diffNuisances.py fitDiagnostics_data.root -a > pulls_data.txt 2>&1 || true
     echo "$N: observed GoF, data pulls in full/$N") ; done ;;
-*) sed -n 2,17p $0; exit 1 ;;
+*) sed -n 2,22p $0; exit 1 ;;
 esac

@@ -19,8 +19,15 @@ vi config.sh                              # VK_FF (flashggFinalFit area), MASSES
 ./vk_run.sh satgof ; ./vk_run.sh rphys
 ./vk_run.sh bias1     # condor; wait     → ./vk_run.sh collect1
 ./vk_run.sh bias2     # condor; wait     → ./vk_run.sh collect2
+./vk_run.sh limcov    # local: coverage of the 95% CL limit at r_exp and 2 r_exp → results/limit_coverage_<M>.txt
+./vk_run.sh lowyield  # condor, after bias1; wait → ./vk_run.sh collect_lowyield  (background x10 → results/lowyield.txt)
 ./vk_run.sh report
 ```
+Options: `VK_DRYRUN=1` prints the condor submissions instead of sending them; `VK_LIMCOV_JOBS` x `VK_LIMCOV_TOYS`
+(default 20 x 25) toys per coverage point; `VK_TRUTH="pdfindex_...=k,shapeBkg_..._norm=N" VK_LIMCOV_TAG=lau1 ./vk_run.sh limcov M400`
+generates the coverage toys from another envelope member. `collect2` counts failed fits per fit (envelope and true
+function separately) and also gives the median with failed toys at ±5 (`med(all+-5)`); `limcov` collects with
+`vk_limit_coverage_collect.py`.
 Impacts at other injections: `python3 vk_impacts.py $VK_WORK/full/M400 --rinj 0 --rmin <r_phys> --tag r0`
 (r_phys from `vk_rphys.py`; use it as rMin whenever r̂ can go negative, otherwise fits fail where s + b < 0).
 

@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
 """Collect the combined-card mu-bias toys (MultiDimFit singles: quantileExpected -1 = best fit, -0.32/+0.32 = 68% CL edges).
-Per configuration and injection:
+Per configuration and injection, separately for the envelope fit (env) and the true-function fit (same):
   pull = (r_hat - r_inj) / sigma, sigma = error on the side facing r_inj (as in the per-category test)
-  bad toy = missing interval, or r_hat within 2% of the window edge; bad toys counted, and the median
-  computed with bad toys at -/+5 (submitBiasTests convention) and with them dropped;
+  failed = toy generated but no best fit returned by that fit (counted per fit, never as the union of the two fits)
+  bad    = best fit returned, but no usable interval or r_hat within 2% of the window edge
+  medians: median_good (only usable pulls), median_fixed (bad toys at -/+5, the submitBiasTests convention),
+           median_all (bad and failed toys at -/+5, the B2G convention). A failed toy goes to the side where the other
+           fit put r_hat on the same toy; if both fits failed it goes to -5 and is counted in n_failed_side_unknown
+           (at r_inj = 0 failures come from fits driven to signal + background < 0, i.e. r_hat below r_inj).
   paired shift = (r_hat_env - r_hat_same) / sigma_same on the same toys = bias added by the envelope.
 usage: combmu_collect.py <combmu/MASS dir> <out json>
 """
@@ -37,35 +41,49 @@ def pulls(toys, rinj, lo, hi):
         out[i] = (r, (r - rinj) / s if s > 0 else None, 0.5 * (s_lo + s_hi))
     return out
 
+def summary(d, other, allkeys, rinj):
+    """d, other: {(job, toy): (r_hat, pull or None, sigma)} for this fit and the other fit on the same toys."""
+    good = np.array([p for r, p, s in d.values() if p is not None])
+    bad = [5.0 if r > rinj else -5.0 for r, p, s in d.values() if p is None]
+    failed = [k for k in allkeys if k not in d]
+    side, unknown = [], 0
+    for k in failed:
+        if k in other: side.append(5.0 if other[k][0] > rinj else -5.0)
+        else: side.append(-5.0); unknown += 1
+    fixed = np.concatenate([good, bad]); every = np.concatenate([good, bad, side])
+    med = lambda a: float(np.median(a)) if len(a) else None
+    err = lambda a: float(1.2533 * a.std() / np.sqrt(len(a))) if len(a) else None
+    return dict(n_expected=len(allkeys), n_result=len(d), n_failed=len(failed), failed_frac=len(failed) / max(len(allkeys), 1),
+                n_failed_side_unknown=unknown, n_bad=len(bad), n=len(d),
+                median_good=med(good), median_fixed=med(fixed), median_all=med(every),
+                err_median=err(fixed), err_median_all=err(every))
+
 res = []
 for m in meta["configs"]:
     ID = m["id"]; _, RINJ, LO, HI, *_ = cfg[ID]
     rinj, lo, hi = float(RINJ), float(LO), float(HI)
-    env, same, ntoy = {}, {}, 0
-    for fe in sorted(glob.glob(f"{D}/res_{ID}_*_env.root")):
+    files = sorted(glob.glob(f"{D}/res_{ID}_*_env.root"))
+    if not files: continue
+    env, same, allkeys = {}, {}, []
+    for fe in files:
         j = fe.split("_")[-2]
-        fs = fe.replace("_env.root", "_same.root")
-        te, ts = read(fe), read(fs)
-        ntoy += len(set(te) | set(ts))
-        for i, v in pulls(te, rinj, lo, hi).items(): env[(j, i)] = v
-        for i, v in pulls(ts, rinj, lo, hi).items(): same[(j, i)] = v
-    if not env: continue
-    def summary(d):
-        good = np.array([p for r, p, s in d.values() if p is not None])
-        bad = [r for r, p, s in d.values() if p is None]
-        fixed = np.concatenate([good, [5.0 if r > rinj else -5.0 for r in bad]])
-        return dict(n=len(d), n_bad=len(bad), median_fixed=float(np.median(fixed)), median_good=float(np.median(good)) if len(good) else None,
-                    err_median=float(1.2533 * fixed.std() / np.sqrt(len(fixed))))
+        allkeys += [(j, i) for i in range(1, meta["nt"] + 1)]
+        for i, v in pulls(read(fe), rinj, lo, hi).items(): env[(j, i)] = v
+        for i, v in pulls(read(fe.replace("_env.root", "_same.root")), rinj, lo, hi).items(): same[(j, i)] = v
+    if not env and not same: continue
     keys = [k for k in env if k in same and env[k][1] is not None and same[k][1] is not None]
     d = np.array([(env[k][0] - same[k][0]) / same[k][2] for k in keys])
-    nexp = meta["nt"] * len(glob.glob(f"{D}/res_{ID}_*_env.root"))
-    res.append(dict(id=ID, label=m["label"], r_inj=rinj, truths=m["truths"], n_toys=ntoy, n_expected=nexp, n_missing=nexp - ntoy,
-                    env=summary(env), same=summary(same),
+    union = len(set(env) | set(same))
+    res.append(dict(id=ID, label=m["label"], r_inj=rinj, truths=m["truths"], n_expected=len(allkeys),
+                    n_toys_either_fit=union, env=summary(env, same, allkeys, rinj), same=summary(same, env, allkeys, rinj),
                     paired=dict(n=len(d), mean=float(d.mean()) if len(d) else None, err_mean=float(d.std() / np.sqrt(len(d))) if len(d) else None,
                                 median=float(np.median(d)) if len(d) else None, rms=float(d.std()) if len(d) else None)))
 json.dump(dict(rexp_comb=meta["rexp_comb"], default=meta["default"], results=res), open(OUTJ, "w"), indent=1)
-print(f"{'config':32s} {'r_inj':>6s} {'n/exp':>8s} | {'env med(+-5)':>12s} {'env med(drop)':>13s} {'bad':>4s} | {'same med':>8s} {'bad':>4s} | {'paired mean':>11s} {'rms':>5s}")
+f = lambda x, w=7: f"{x:+{w}.3f}" if x is not None else " " * (w - 3) + "nan"
+print(f"{'config':28s} {'r_inj':>6s} {'exp':>4s} | {'env failed':>10s} {'bad':>4s} {'med(drop)':>9s} {'med(bad+-5)':>11s} {'med(all+-5)':>11s} | "
+      f"{'same failed':>11s} {'med(bad+-5)':>11s} {'med(all+-5)':>11s} | {'paired mean':>11s}")
 for r in res:
     e, s, p = r["env"], r["same"], r["paired"]
-    print(f"{r['label']:32s} {r['r_inj']:6.3g} {r['n_toys']:4d}/{r['n_expected']:<3d} | {e['median_fixed']:+12.3f} {e['median_good'] if e['median_good'] is not None else float('nan'):+13.3f} {e['n_bad']:4d} | "
-          f"{s['median_fixed']:+8.3f} {s['n_bad']:4d} | {p['mean'] if p['mean'] is not None else float('nan'):+8.3f}+-{p['err_mean'] or 0:.3f} {p['rms'] or 0:5.2f}")
+    print(f"{r['label']:28s} {r['r_inj']:6.3g} {r['n_expected']:4d} | {100*e['failed_frac']:9.1f}% {e['n_bad']:4d} {f(e['median_good'], 9)} {f(e['median_fixed'], 11)} {f(e['median_all'], 11)} | "
+          f"{100*s['failed_frac']:10.1f}% {f(s['median_fixed'], 11)} {f(s['median_all'], 11)} | {f(p['mean'], 8)}+-{p['err_mean'] or 0:.3f}")
+print("failed = no best fit from that fit; med(all+-5) puts failed toys on the side of the other fit's r_hat (-5 if both failed)")
