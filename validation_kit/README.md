@@ -9,7 +9,7 @@ unless `VK_UNBLIND=yes`.
 ## Quick start (uaf-4)
 ```
 cd ~/bbgg_bias_review/validation_kit      # or a copy of this directory
-vi config.sh                              # VK_FF (flashggFinalFit area), MASSES, VK_WORK, VK_ENV, VK_CH
+vi config.sh                              # VK_FF (flashggFinalFit area), MASSES, VK_WORK, VK_CMSSW, VK_FTEST_CMSSW
 ./vk_run.sh check                         # combine must normalise RooDoubleCBFast correctly (see below)
 ./vk_run.sh tarball                       # once: CMSSW tarball for condor
 ./vk_run.sh setup                         # all masses; or ./vk_run.sh setup M900
@@ -25,10 +25,12 @@ Impacts at other injections: `python3 vk_impacts.py $VK_WORK/full/M400 --rinj 0 
 (r_phys from `vk_rphys.py`; use it as rMin whenever r̂ can go negative, otherwise fits fail where s + b < 0).
 
 ## Requirements
-* A CMSSW with combine **including the RooDoubleCBFast fix** (v10.5.1 mis-normalises DCBs with n ≈ 1; the upstream fix
-  e5a59771 alone overflows for large n). `check` fails otherwise. The review used
-  `~mmasciov/bbgg_bias_review/cmsfix/CMSSW_14_1_0_pre4` (v10.5.1 + e5a59771 + bounded tail integral).
-* CombineHarvester somewhere (`VK_CH`) for combineTool.py and plotImpacts.py.
+* A CMSSW with combine **including the RooDoubleCBFast fix** (`VK_CMSSW`): v11.1.0 + the bounded tail integral in
+  CMSSW_16_0_0 (branch `v11.1.0-dcbfix`; built at `~mmasciov/bbgg_bias_review/cmsfix11/CMSSW_16_0_0`). Releases
+  without the fix mis-normalise DCBs with n ≈ 1 (v10.5.1) or overflow for large n (e5a59771, v11.1.0): `check` fails.
+  The first review round used v10.5.1 + e5a59771 + the same fix (`~mmasciov/bbgg_bias_review/cmsfix/CMSSW_14_1_0_pre4`).
+* combineTool.py and plotImpacts.py come with combine (since v10); set `VK_CH` only to use a CombineHarvester area instead.
+* The flashggFinalFit CMSSW (`VK_FTEST_CMSSW`, CMSSW_14_1_0_pre4): stage `envelopes` rebuilds fTest there.
 * For condor stages: a valid proxy (`X509_USER_PROXY`), and on uaf-4 keep ≤ ~150 jobs released at a time.
 
 ## Files

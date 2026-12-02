@@ -5,10 +5,11 @@ export VK_FF_ORIG=${VK_FF_ORIG:-/home/users/jachisma/HH/finalfits/CMSSW_14_1_0_p
 # Cards used by every stage after "envelopes": the fixed-fTest area if it exists (set VK_USE_ORIGINAL_ENVELOPES=yes to force the production cards)
 if [ -d "${VK_WORK:-$HOME/bbgg_validation_final}/fixed_envelopes/Combine" ] && [ "$VK_USE_ORIGINAL_ENVELOPES" != yes ]; then export VK_FF=${VK_WORK:-$HOME/bbgg_validation_final}/fixed_envelopes; else export VK_FF=$VK_FF_ORIG; fi
 export VK_WORK=${VK_WORK:-$HOME/bbgg_validation_final}                                             # all outputs go here
-export VK_ENV=${VK_ENV:-$HOME/bbgg_bias_review/env_fix.sh}       # sets up a CMSSW whose combine has the RooDoubleCBFast fix (stage "check" verifies it)
-export VK_CH=${VK_CH:-/home/users/jachisma/HH/finalfits/CMSSW_14_1_0_pre4}   # any CMSSW area with CombineHarvester built (combineTool.py, plotImpacts.py)
-export VK_TARBALL=${VK_TARBALL:-/ceph/cms/store/user/$USER/bbgg_validation/cmssw_fix_slim.tgz}       # CMSSW tarball for condor (stage "tarball" makes it)
-export VK_TARBALL_XRD=${VK_TARBALL_XRD:-root://redirector.t2.ucsd.edu:1095//store/user/$USER/bbgg_validation/cmssw_fix_slim.tgz}
+export VK_CMSSW=${VK_CMSSW:-/home/users/mmasciov/bbgg_bias_review/cmsfix11/CMSSW_16_0_0}   # combine v11.1.0 + the RooDoubleCBFast fix (stage "check" verifies it); combineTool.py and plotImpacts.py come with it
+export VK_FTEST_CMSSW=${VK_FTEST_CMSSW:-/home/users/jachisma/HH/finalfits/CMSSW_14_1_0_pre4}   # CMSSW of the production flashggFinalFit: stage "envelopes" rebuilds fTest there
+export VK_ENV=${VK_ENV:-$VK_KIT/env_cmssw.sh}       # sources the environment of VK_CMSSW (or set your own script)
+export VK_TARBALL=${VK_TARBALL:-/ceph/cms/store/user/$USER/bbgg_validation/cmssw_v11fix_slim.tgz}       # CMSSW tarball for condor (stage "tarball" makes it)
+export VK_TARBALL_XRD=${VK_TARBALL_XRD:-root://redirector.t2.ucsd.edu:1095//store/user/$USER/bbgg_validation/cmssw_v11fix_slim.tgz}
 export X509_USER_PROXY=${X509_USER_PROXY:-/tmp/x509up_u$(id -u)}
 # Mass points: NAME | card tags of the full (boosted + resolved) card | card tags whose categories get the per-category tests
 MASSES=(

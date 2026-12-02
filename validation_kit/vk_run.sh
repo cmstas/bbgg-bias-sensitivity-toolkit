@@ -20,9 +20,10 @@
 set -e
 source "${VK_CONFIG:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/config.sh}"
 STAGE=$1; ONLY=$2
-source "$VK_ENV" > /dev/null 2>&1
-export PYTHONPATH=$VK_CH/python:$PYTHONPATH
-export VK_COMBINETOOL="python3 $(ls $VK_CH/bin/*/combineTool.py | head -1)" VK_PLOTIMPACTS="python3 $(ls $VK_CH/bin/*/plotImpacts.py | head -1)"
+source "$VK_ENV" "$VK_CMSSW" > /dev/null 2>&1
+# combineTool.py and plotImpacts.py ship with combine since v10; VK_CH (a CombineHarvester area) only overrides them
+if [ -n "$VK_CH" ]; then export PYTHONPATH=$VK_CH/python:$PYTHONPATH
+  export VK_COMBINETOOL="python3 $(ls $VK_CH/bin/*/combineTool.py | head -1)" VK_PLOTIMPACTS="python3 $(ls $VK_CH/bin/*/plotImpacts.py | head -1)"; fi
 mkdir -p $VK_WORK/{full,multimass,combmu,results,logs}; cd $VK_WORK
 echo "[vk] cards from $VK_FF" >&2
 masses(){ for e in "${MASSES[@]}"; do IFS='|' read -r N FT TT <<< "$e"; [ -n "$ONLY" ] && [ "$ONLY" != "$N" ] && continue; echo "$N $FT $TT"; done; }
@@ -33,11 +34,14 @@ check)
   python3 $VK_KIT/vk_check_dcb.py
   for d in full/*/; do [ -f $d/ws.root ] && python3 $VK_KIT/vk_check_dcb.py $d/ws.root; done; true ;;
 envelopes)
-  bash $VK_KIT/envelopes/build_and_run.sh
+  ( source $VK_KIT/env_cmssw.sh "$VK_FTEST_CMSSW" > /dev/null 2>&1; bash $VK_KIT/envelopes/build_and_run.sh )   # fTest in the flashggFinalFit CMSSW
   echo "Later stages now use VK_FF=$VK_WORK/fixed_envelopes (rerun setup and everything after it)." ;;
 tarball)
-  T=$VK_WORK/cmssw_fix_slim.tgz; B=$CMSSW_BASE
-  tar czf $T -C $(dirname $B) --exclude='*/src/*/.git' --exclude='*/tmp' $(basename $B)/lib $(basename $B)/bin $(basename $B)/python $(basename $B)/config $(basename $B)/src/HiggsAnalysis/CombinedLimit/data $(basename $B)/src/HiggsAnalysis/CombinedLimit/python 2>/dev/null
+  T=$VK_WORK/$(basename $VK_TARBALL); B=$CMSSW_BASE
+  # the worker needs .SCRAM (scramv1 runtime), external and cfipython as well, not only lib/bin/python
+  N=$(basename $B); L=$(for d in .SCRAM bin config external lib python cfipython src/HiggsAnalysis; do [ -e $B/$d ] && echo $N/$d; done)
+  tar czf $T -C $(dirname $B) --exclude='.git' --exclude='*/tmp' --exclude='*/data/tutorials' --exclude='*/test' $L
+  gzip -t $T && echo "[vk] tarball OK: $(echo $L | wc -w) directories of $N"
   mkdir -p $(dirname $VK_TARBALL); cp $T $VK_TARBALL; ls -la $VK_TARBALL ;;
 setup)
   masses | while read N FT TT; do

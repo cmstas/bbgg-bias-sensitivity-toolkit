@@ -31,7 +31,7 @@ for t in TAGS:
 sh(f"cd {D} && combineCards.py {' '.join(labels)} > comb.txt")
 sh(f"text2workspace.py {D}/comb.txt -m 125 -o {D}/ws_raw.root")
 
-# 2) the patched combine (v10.5.1 + e5a59771) evaluates the DCB tails correctly: no workaround, only report n ~ 1 cases
+# 2) the patched combine (DCB fix; v11.1.0 + patch by default) evaluates the DCB tails correctly: no workaround, only report n ~ 1 cases
 F = ROOT.TFile.Open(f"{D}/ws_raw.root"); w = F.Get("w"); fixed = []
 for p in w.allPdfs():
     if p.ClassName() != "RooDoubleCBFast": continue
