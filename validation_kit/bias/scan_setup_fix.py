@@ -48,8 +48,9 @@ for m in re.finditer(r"(?m)^shapes\s+bkg_mass\s+(\S+)\s+(\S+)\s+(\S+):(\S+)", ca
     G = ROOT.TFile.Open(src); bw = G.Get(wsn)
     mass = bw.var("mass"); mass.setRange("sb1", 100, 120); mass.setRange("sb2", 130, 180)
     cat = pdfn.replace("CMS_hgg_", "").replace("_13TeV_bkgshape", "")
-    data = bw.data(f"roodataset_data_mass_{cat}")
-    nsb = data.sumEntries("", "sb1") + data.sumEntries("", "sb2")
+    # only mass: any other column (e.g. NaN systematic weights) would empty every named-range selection
+    data = bw.data(f"roodataset_data_mass_{cat}").reduce(ROOT.RooArgSet(mass))
+    nsb = data.sumEntries("(mass>=100&&mass<120)||(mass>130&&mass<=180)")
     mp = bw.pdf(pdfn); ns = ROOT.RooArgSet(mass)
     fsb = sum(mp.createIntegral(ns, ROOT.RooFit.NormSet(ns), ROOT.RooFit.Range(rg)).getVal() for rg in ("sb1", "sb2"))
     norm = nsb / fsb if fsb > 0 and nsb > 0 else 0.5

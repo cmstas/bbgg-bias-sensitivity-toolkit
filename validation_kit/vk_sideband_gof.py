@@ -53,6 +53,7 @@ for chan, src, wsn, pdfn in re.findall(r"(?m)^shapes\s+bkg_mass\s+(\S+)\s+(\S+)\
     m.setRange("lo", 100, 120); m.setRange("hi", 130, 180)
     cat = pdfn.replace("CMS_hgg_", "").replace("_13TeV_bkgshape", "")
     sb = w.data(f"roodataset_data_mass_{cat}").reduce("(mass<120)||(mass>130)")   # blinding: SR events removed here
+    sb = sb.reduce(ROOT.RooArgSet(m))   # only mass: other (e.g. NaN) columns would empty the fit ranges
     n = sb.numEntries(); mp = w.pdf(pdfn)
     stored = mp.getCurrentIndex()
     res = []

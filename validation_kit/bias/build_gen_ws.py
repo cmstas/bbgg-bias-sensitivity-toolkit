@@ -12,12 +12,13 @@ ROOT.RooMsgService.instance().setGlobalKillBelow(ROOT.RooFit.ERROR)
 fin, cat, fout = sys.argv[1:4]
 w = ROOT.TFile.Open(fin).Get("multipdf")
 mass = w.var("mass")
-data = w.data(f"roodataset_data_mass_{cat}")
+# only mass: any other column (e.g. NaN systematic weights) would empty every named-range selection and fit range
+data = w.data(f"roodataset_data_mass_{cat}").reduce(ROOT.RooArgSet(mass))
 hist = w.data(f"roohist_data_mass_{cat}")
 norm = w.var(f"CMS_hgg_{cat}_13TeV_bkgshape_norm")
 mp0 = w.pdf(f"CMS_hgg_{cat}_13TeV_bkgshape")
 mass.setRange("sb1", 100, 120); mass.setRange("sb2", 130, 180)
-nsb = data.sumEntries("", "sb1") + data.sumEntries("", "sb2")
+nsb = data.sumEntries("(mass>=100&&mass<120)||(mass>130&&mass<=180)")
 pdfs = [mp0.getPdf(i) for i in range(mp0.getNumPdfs())]
 have = {p.GetName().split("_")[-1] for p in pdfs}
 pfx = f"env_pdf_hgg_{cat}_13TeV"
