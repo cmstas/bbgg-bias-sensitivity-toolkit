@@ -40,6 +40,16 @@ sh(f"cp {MMD}/ws/allcats.root {OUT}/fit_comb.root")
 # default (preferred) function per category, from the analysis workspace
 ROOT = __import__("ROOT"); ROOT.gROOT.SetBatch(1)
 w = ROOT.TFile(f"{OUT}/fit_comb.root").Get("w")
+# per-truth background normalisation: text2workspace renames each category's <pdf>_norm to
+# shapeBkg_<process>_<channel>__norm in the combined workspace; CMS_hgg_<cat>_13TeV_bkgshape_norm does not exist there,
+# and --setParameters on it is a no-op (the toys would keep the card's nominal normalisation)
+ROOT.gSystem.Load("libHiggsAnalysisCombinedLimit")
+fg = ROOT.TFile(f"{OUT}/gen_comb.root"); wg = fg.Get("w")
+normvar = {}
+for c in info["cats"]:
+    n = [v.GetName() for v in wg.allVars() if v.GetName().endswith(f"_{chan_of[c]}__norm")]
+    if len(n) != 1: sys.exit(f"[ERROR] background normalisation of {c} in gen_comb.root: {n}")
+    normvar[c] = n[0]
 default = {c: w.cat(f"pdfindex_hgg_{c}_13TeV").getIndex() for c in info["cats"]}
 
 env = {c: [t for t in ci["truths"] if t["in_envelope"]] for c, ci in info["cats"].items()}
@@ -74,7 +84,7 @@ for cid, (key, lab) in enumerate(configs.items()):
     sets, frz, pidx = [], [], []
     for c, k in a.items():
         t = next(x for x in env[c] if x["index"] == k)
-        sets += [f"pdfindex_hgg_{c}_13TeV={k}", f"CMS_hgg_{c}_13TeV_bkgshape_norm={t['norm']}"]
+        sets += [f"pdfindex_hgg_{c}_13TeV={k}", f"{normvar[c]}={t['norm']}"]
         pidx.append(f"pdfindex_hgg_{c}_13TeV={k}"); frz.append(f"pdfindex_hgg_{c}_13TeV")
     for ri, r in enumerate((0.0, RC, 3 * RC)):
         ID = f"c{cid}r{ri}"
