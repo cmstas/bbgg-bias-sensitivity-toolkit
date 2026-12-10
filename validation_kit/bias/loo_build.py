@@ -47,7 +47,8 @@ for c in envcats:
         for d in w.allData():
             getattr(nw, "import")(d)
         nw.writeToFile(out)
-        txt = re.sub(rf"(?m)^(shapes\s+(?:bkg_mass|data_obs)\s+{re.escape(chan)}\s+)\S+", lambda mm: mm.group(1) + out, card)
+        # data_obs follows only if it is in the background file (a binned data_obs has a file of its own)
+        txt = re.sub(rf"(?m)^(shapes\s+(?:bkg_mass|data_obs)\s+{re.escape(chan)}\s+){re.escape(src)}(?=\s)", lambda mm: mm.group(1) + out, card)
         open(f"{L}/card_{tag}.txt", "w").write(txt)
         sh(f"text2workspace.py {L}/card_{tag}.txt -m 125 -o {L}/fit_{tag}.root")
         # toys: config with c = kname, others default

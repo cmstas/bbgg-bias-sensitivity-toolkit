@@ -98,10 +98,11 @@ collect1)
 bias2)
   [ -r "$VK_TARBALL" ] || { echo "VK_TARBALL not found: $VK_TARBALL (run ./vk_run.sh tarball, or set it)"; exit 1; }
   masses | while read N FT TT; do
-    nice -n 19 python3 $VK_KIT/bias/combmu_setup.py multimass/$N results/$N.json combmu/$N 4 250
-    awk '$2 < 2' combmu/$N/condor_list.txt > combmu/$N/list_500.txt      # 2 x 250 = 500 toys per configuration and injection
-    (cd combmu/$N && mkdir -p logs && sub "comb_$N" NT=250 LIST=list_500.txt $VK_KIT/bias/combmu_fix.sub)
-    nice -n 19 python3 $VK_KIT/bias/loo_build.py multimass/$N combmu/$N && [ -d combmu/$N/loo ] && (cd combmu/$N/loo && mkdir -p logs && sub "loo_$N" NT=250 LIST=condor_list.txt $VK_KIT/bias/loo_fix.sub) || true
+    NT=${VK_COMB_TOYS:-250}   # toys per job (divides 500): fewer for masses with large categories, so jobs stay short
+    nice -n 19 python3 $VK_KIT/bias/combmu_setup.py multimass/$N results/$N.json combmu/$N $((1000 / NT)) $NT
+    awk -v n=$((500 / NT)) '$2 < n' combmu/$N/condor_list.txt > combmu/$N/list_500.txt      # 500 toys per configuration and injection
+    (cd combmu/$N && mkdir -p logs && sub "comb_$N" NT=$NT LIST=list_500.txt $VK_KIT/bias/combmu_fix.sub)
+    nice -n 19 python3 $VK_KIT/bias/loo_build.py multimass/$N combmu/$N && [ -d combmu/$N/loo ] && (cd combmu/$N/loo && mkdir -p logs && sub "loo_$N" NT=$NT LIST=condor_list.txt $VK_KIT/bias/loo_fix.sub) || true
   done ;;
 collect2)
   MB=""
