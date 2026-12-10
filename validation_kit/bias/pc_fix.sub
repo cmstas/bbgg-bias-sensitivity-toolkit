@@ -11,7 +11,7 @@ requirements            = (HAS_SINGULARITY =?= True)
 +DESIRED_Sites          = "T2_US_UCSD"
 should_transfer_files   = YES
 when_to_transfer_output = ON_EXIT
-transfer_input_files    = ws.tgz, pcjobs.txt
+transfer_input_files    = ws.tgz, pcjobs.txt, $ENV(VK_KIT)/bias/mdf_to_fitdiag.py, $ENV(VK_KIT)/bias/toy_chunk.py
 transfer_output_files   = out_$(ID).tgz
 x509userproxy           = $ENV(X509_USER_PROXY)
 environment             = "VK_TARBALL=$ENV(VK_TARBALL) VK_TARBALL_XRD=$ENV(VK_TARBALL_XRD)"

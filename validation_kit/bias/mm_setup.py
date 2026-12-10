@@ -112,11 +112,16 @@ for cat, ci in cats.items():
                     T = f"higgsCombine_gen.GenerateOnly.mH125.{s}.root"
                     fws, fpar = (fitws, f"--setParameters MH=125 --freezeParameters MH") if mode == "envelope" else \
                                 (trws, f"--setParameters MH=125,{P}={k} --freezeParameters MH,{P}")
+                    if mode == "envelope":   # FitDiagnostics segfaults when the pdfindex floats: MultiDimFit, then a tree_fit_sb
+                        fit = (f"combine -M MultiDimFit --algo singles -d {fws} -m 125 -t {NT} -s {s} --toysFile {T} {fpar} "
+                               f"--cminDefaultMinimizerStrategy 0 --robustFit 1 {XRTD} --rMin {lo:g} --rMax {hi:g} -n _fit > fit.log 2>&1 ; "
+                               f"python3 $VK_JOBDIR/mdf_to_fitdiag.py higgsCombine_fit.MultiDimFit.mH125.{s}.root {NT} fitDiagnostics_fit.root >> fit.log 2>&1")
+                    else:
+                        fit = (f"combine -M FitDiagnostics -d {fws} -m 125 -t {NT} -s {s} --toysFile {T} {fpar} --skipBOnlyFit "
+                               f"--cminDefaultMinimizerStrategy 0 --robustFit 1 --rMin {lo:g} --rMax {hi:g} -n _fit > fit.log 2>&1")
                     jobs.append((ri, f"mkdir -p {D} && cd {D} && "
                         f"combine -M GenerateOnly -d {genws} -m 125 --setParameters MH=125,{P}={k},{NORM}={N} --freezeParameters MH,{P} "
-                        f"--expectSignal {r:g} -t {NT} -s {s} --saveToys -n _gen > gen.log 2>&1 && "
-                        f"combine -M FitDiagnostics -d {fws} -m 125 -t {NT} -s {s} --toysFile {T} {fpar} --skipBOnlyFit "
-                        f"--cminDefaultMinimizerStrategy 0 --robustFit 1 --rMin {lo:g} --rMax {hi:g} -n _fit > fit.log 2>&1 ; echo done {D}"))
+                        f"--expectSignal {r:g} -t {NT} -s {s} --saveToys -n _gen > gen.log 2>&1 && {fit} ; echo done {D}"))
     info["cats"][cat]["mu_window_halfwidth"] = W
     print(cat, ci["n_sideband"], "SB events, lowstat" if lowstat else "", "rexp_cat", rc, flush=True)
 json.dump(info, open(f"{OUT}/info.json", "w"), indent=1)

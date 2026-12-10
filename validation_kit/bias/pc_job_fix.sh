@@ -9,5 +9,9 @@ W=$PWD; LINE=$(sed -n "$((ID+1))p" pcjobs.txt)
 LINE=${LINE//$PREFIX\/ws\//$W\/ws\/}
 LINE=${LINE//$PREFIX\//$W\/out\/}
 LINE=${LINE//-M GenerateOnly -d/-M GenerateOnly --rMax 100 -d}
+export VK_JOBDIR=$W
 bash -c "$LINE"
+ec=0   # the job line always ends with "echo done": fail the job if combine crashed or a conversion found no fit
+for f in $(find out -name "*.log"); do grep -q "segmentation violation\|There was a crash\|mdf_to_fitdiag: 0/" $f && { echo "[vk] failed: $f" >&2; ec=1; }; done
 tar czf out_${ID}.tgz out
+exit $ec
